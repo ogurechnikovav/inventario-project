@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+*.log
+.DS_Store
+
+# Inventory data never goes into the (public) repository
+*.xlsx
+*.xls
+*.csv
+*.sqlite
+*.db
+uploads/
+tests/e2e/out/
+.test-state/
+.cache/
