@@ -20,8 +20,8 @@ test('guias: draft -> issued -> received / annulled', async t => {
     assert.deepEqual(r.body.detail, [{ field: 'destino', code: 'igual_origen' }])
     r = await mk([{ item_id: it.P1.id, cantidad: 1 }], { destino: 'Por confirmar' })
     assert.deepEqual(r.body.detail, [{ field: 'destino', code: 'ubicacion_pendiente' }])
-    r = await mk([{ item_id: it.P1.id, cantidad: 1 }], { destino: 'Marte' })
-    assert.deepEqual(r.body.detail, [{ field: 'destino', code: 'no_en_catalogo' }])
+    r = await mk([{ item_id: it.P1.id, cantidad: 1 }], { origen: 'Marte' })
+    assert.deepEqual(r.body.detail, [{ field: 'origen', code: 'no_en_catalogo' }])
     r = await mk([{ item_id: it.P1.id, cantidad: 1 }], { estado_destino: 'Disponible' })
     assert.deepEqual(r.body.detail, [{ field: 'estado_destino', code: 'estado_no_valido_destino' }])
     r = await mk([{ item_id: it.P1.id, cantidad: 1 }], { fecha_emision: '' })
@@ -32,6 +32,61 @@ test('guias: draft -> issued -> received / annulled', async t => {
     assert.equal(r.body.error, 'piezas_con_problemas')
     assert.deepEqual(r.body.detail.map(d => d.code), ['no_esta_en_origen', 'cantidad_excede', 'unidad_entera', 'cantidad_invalida', 'no_existe'])
     assert.equal((await api.get('/api/guias')).body.guias.length, 0)
+  })
+
+  await t.test('destination typed by hand', async () => {
+    const places = async () => (await api.get('/api/meta')).body.catalogo.ubicacion.map(u => `${u.valor}:${u.clase}`)
+    const before = await places()
+    const line = [{ item_id: it.P4.id, cantidad: 1 }]
+    // a new place needs its class; nothing is added while the draft is refused
+    let r = await mk(line, { destino: 'POZO-NUEVO-7' })
+    assert.deepEqual(r.body.detail, [{ field: 'destino_clase', code: 'requerido' }])
+    r = await mk(line, { destino: 'POZO-NUEVO-7', destino_clase: 'PENDIENTE' })
+    assert.deepEqual(r.body.detail, [{ field: 'destino_clase', code: 'valor_no_permitido' }])
+    r = await mk(line, { destino: 'X'.repeat(81), destino_clase: 'POZO' })
+    assert.deepEqual(r.body.detail, [{ field: 'destino', code: 'muy_largo' }])
+    r = await mk(line, { destino: 'POZO-NUEVO-7', destino_clase: 'POZO', estado_destino: 'Disponible' })
+    assert.deepEqual(r.body.detail, [{ field: 'estado_destino', code: 'estado_no_valido_destino' }])
+    r = await mk([{ item_id: it.W1.id, cantidad: 1 }], { destino: 'POZO-NUEVO-7', destino_clase: 'POZO' })
+    assert.equal(r.body.error, 'piezas_con_problemas')
+    assert.deepEqual(await places(), before)
+
+    // an existing place typed with another spelling is that place, not a new one (the class sent along is ignored)
+    r = await mk(line, { destino: '  pozo-1 ', destino_clase: 'BASE', estado_destino: 'Instalado' })
+    assert.equal(r.status, 201); assert.equal(r.body.guia.destino, 'POZO-1')
+    assert.deepEqual(await places(), before)
+    await api.del(`/api/guias/${r.body.guia.id}`, { rev: r.body.guia.rev })
+    r = await mk(line, { destino: 'BASE', destino_clase: 'POZO' })
+    assert.deepEqual(r.body.detail, [{ field: 'destino', code: 'igual_origen' }])
+    r = await mk(line, { destino: 'por confirmar', destino_clase: 'POZO' })
+    assert.deepEqual(r.body.detail, [{ field: 'destino', code: 'ubicacion_pendiente' }])
+    assert.deepEqual(await places(), before)
+
+    // a new well: saved with the draft, then a full trip to it
+    r = await mk(line, { destino: ' POZO-NUEVO-7 ', destino_clase: 'POZO', estado_destino: 'Instalado' })
+    assert.equal(r.status, 201); assert.equal(r.body.guia.destino, 'POZO-NUEVO-7')
+    assert.deepEqual(await places(), [...before, 'POZO-NUEVO-7:POZO'])
+    // editing the draft: change to a new warehouse; the state must now fit a warehouse
+    let u = await api.put(`/api/guias/${r.body.guia.id}`, { rev: r.body.guia.rev, guia: head({ destino: 'Bodega Sur', destino_clase: 'BASE', estado_destino: 'Instalado' }), lineas: line })
+    assert.deepEqual(u.body.detail, [{ field: 'estado_destino', code: 'estado_no_valido_destino' }])
+    u = await api.put(`/api/guias/${r.body.guia.id}`, { rev: r.body.guia.rev, guia: head({ destino: 'Bodega Sur', destino_clase: 'BASE', estado_destino: 'Cuarentena' }), lineas: line })
+    assert.equal(u.status, 200); assert.equal(u.body.guia.destino, 'Bodega Sur')
+    assert.deepEqual(await places(), [...before, 'Bodega Sur:BASE', 'POZO-NUEVO-7:POZO'])
+    u = await api.put(`/api/guias/${r.body.guia.id}`, { rev: u.body.guia.rev, guia: head({ destino: 'pozo-nuevo-7', estado_destino: 'Instalado' }), lineas: line })
+    assert.equal(u.body.guia.destino, 'POZO-NUEVO-7')
+    const e = await api.post(`/api/guias/${r.body.guia.id}/emitir`, { rev: u.body.guia.rev, numero: '009-009-1' })
+    assert.equal(e.status, 200)
+    const rc = await api.post(`/api/guias/${r.body.guia.id}/recibir`, { rev: e.body.guia.rev, fecha: hoy })
+    assert.equal(rc.status, 200)
+    const p4 = (await byId(api)).P4
+    assert.deepEqual([p4.estado, p4.ubicacion, p4.guia_ult], ['Instalado', 'POZO-NUEVO-7', '009-009-0000001'])
+    // the place is an ordinary catalogue entry now: in use it cannot be removed, the unused one can
+    const cat = (await api.get('/api/meta')).body.catalogo.ubicacion
+    assert.equal((await api.del(`/api/catalogo/${cat.find(x => x.valor === 'POZO-NUEVO-7').id}`)).body.error, 'catalogo_en_uso')
+    assert.equal((await api.del(`/api/catalogo/${cat.find(x => x.valor === 'Bodega Sur').id}`)).status, 200)
+    // bring the piece back so the following tests start from the same stock
+    assert.equal((await api.post('/api/items/move', { items: [{ id: p4.id, rev: p4.rev }], estado: 'Disponible', ubicacion: 'Base', fecha: hoy })).status, 200)
+    it = await byId(api)
   })
 
   let g1
@@ -165,6 +220,6 @@ test('guias: draft -> issued -> received / annulled', async t => {
     assert.equal(sum('cantidad', i => i.serial === 'B1'), 10)
     assert.equal(new Set(all.map(i => i.pieza_id)).size, all.length)
     const list = (await api.get('/api/guias')).body.guias
-    assert.deepEqual(list.map(g => [g.numero, g.status]).reverse(), [['001-001-0000001', 'RECIBIDA'], ['001-001-0000090', 'RECIBIDA'], ['001-001-0000091', 'ANULADA'], ['001-001-0000092', 'ANULADA'], ['001-001-0000093', 'EMITIDA']])
+    assert.deepEqual(list.map(g => [g.numero, g.status]).reverse(), [['009-009-0000001', 'RECIBIDA'], ['001-001-0000001', 'RECIBIDA'], ['001-001-0000090', 'RECIBIDA'], ['001-001-0000091', 'ANULADA'], ['001-001-0000092', 'ANULADA'], ['001-001-0000093', 'EMITIDA']])
   })
 })

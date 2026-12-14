@@ -10,20 +10,46 @@ const TEXT = { motivo: 120, punto_partida: 200, punto_llegada: 200, dest_nombre:
 const GUIA_FIELDS = ['origen', 'destino', 'estado_destino', 'motivo', 'fecha_emision', 'fecha_inicio', 'fecha_fin', 'punto_partida', 'punto_llegada', 'dest_nombre', 'dest_ruc', 'transp_nombre', 'transp_ruc', 'transp_placa', 'observaciones']
 const REQUIRED_TO_ISSUE = ['motivo', 'transp_nombre', 'transp_placa']
 
-function readGuia(raw, clases) {
+/** A place as it is spelled in the catalogue: case, spaces and look-alike letters do not make a new place. */
+function matchLugar(valor, clases) {
+  if (clases.has(valor)) return valor
+  const k = R.piezaKey(valor)
+  for (const v of clases.keys()) if (R.piezaKey(v) === k) return v
+  return null
+}
+
+/**
+ * allowNew (drafts only): the destination may be a place typed by hand that is not in the catalogue yet.
+ * It then needs its class (destino_clase) and is returned as `nuevo`, to be added together with the draft.
+ */
+function readGuia(raw, clases, allowNew = false) {
   raw = raw || {}
   const errors = [], g = {}
   const err = (field, code) => errors.push({ field, code })
-  for (const f of ['origen', 'destino']) {
-    g[f] = R.cleanText(raw[f])
-    if (!g[f]) err(f, 'requerido')
-    else if (!clases.has(g[f])) err(f, 'no_en_catalogo')
-    else if (clases.get(g[f]) === 'PENDIENTE') err(f, 'ubicacion_pendiente')
+  g.origen = R.cleanText(raw.origen)
+  if (!g.origen) err('origen', 'requerido')
+  else if (!clases.has(g.origen)) err('origen', 'no_en_catalogo')
+  else if (clases.get(g.origen) === 'PENDIENTE') err('origen', 'ubicacion_pendiente')
+
+  let nuevo = null, claseDest = null
+  g.destino = R.cleanText(raw.destino)
+  if (!g.destino) err('destino', 'requerido')
+  else {
+    const known = matchLugar(g.destino, clases)
+    if (known) {
+      g.destino = known
+      claseDest = clases.get(known)
+      if (claseDest === 'PENDIENTE') err('destino', 'ubicacion_pendiente')
+    } else if (!allowNew) err('destino', 'no_en_catalogo')
+    else if (g.destino.length > 80) err('destino', 'muy_largo')
+    else if (!raw.destino_clase) err('destino_clase', 'requerido')
+    else if (!['BASE', 'POZO'].includes(raw.destino_clase)) err('destino_clase', 'valor_no_permitido')
+    else { claseDest = raw.destino_clase; nuevo = { valor: g.destino, clase: claseDest } }
   }
   const lugaresOk = !errors.length
   if (lugaresOk && g.origen === g.destino) err('destino', 'igual_origen')
   g.estado_destino = R.cleanText(raw.estado_destino) || null
-  if (g.estado_destino && lugaresOk && !R.estadosDestino(clases.get(g.destino)).includes(g.estado_destino)) err('estado_destino', 'estado_no_valido_destino')
+  if (g.estado_destino && lugaresOk && !R.estadosDestino(claseDest).includes(g.estado_destino)) err('estado_destino', 'estado_no_valido_destino')
   g.fecha_emision = R.cleanText(raw.fecha_emision)
   if (!g.fecha_emision) err('fecha_emision', 'requerido')
   else checkFecha(g.fecha_emision, 'fecha_emision', errors)
@@ -36,7 +62,7 @@ function readGuia(raw, clases) {
     g[f] = R.cleanText(raw[f]) || null
     if (g[f] && g[f].length > max) err(f, 'muy_largo')
   }
-  return { g, errors }
+  return { g, errors, nuevo }
 }
 
 function readLines(raw) {
@@ -113,20 +139,23 @@ guias.get('/:id', async c => c.json(await loadGuia(c.env.DB, intParam(c))))
 // ---- draft
 async function readDraft(db, b) {
   const clases = claseMap(await loadCatalogo(db))
-  const { g, errors } = readGuia(b.guia, clases)
+  const { g, errors, nuevo } = readGuia(b.guia, clases, true)
   if (errors.length) throw new ApiError(422, 'validacion', errors)
   const lines = readLines(b.lineas)
   const items = await itemsByIds(db, lines.map(l => l.item_id))
   const problems = checkLines(lines, items, g.origen)
   if (problems.length) throw new ApiError(422, 'piezas_con_problemas', problems)
-  return { g, lines, items }
+  // a destination typed by hand joins the catalogue in the same transaction as the draft
+  const pre = nuevo ? [db.prepare(`INSERT OR IGNORE INTO catalogo (lista, valor, clase, orden) VALUES ('ubicacion', ?, ?, 1000)`).bind(nuevo.valor, nuevo.clase)] : []
+  return { g, lines, items, pre }
 }
 
 guias.post('/', async c => {
   const db = c.env.DB, b = await body(c)
-  const { g, lines, items } = await readDraft(db, b)
+  const { g, lines, items, pre } = await readDraft(db, b)
   const ts = nowIso(), uid = crypto.randomUUID()
   await runBatch(db, [
+    ...pre,
     db.prepare(`INSERT INTO guias (uid, status, ${GUIA_FIELDS.join(', ')}, usuario, created_at, updated_at) VALUES (?, 'BORRADOR', ${GUIA_FIELDS.map(() => '?').join(', ')}, ?, ?, ?)`)
       .bind(uid, ...GUIA_FIELDS.map(f => g[f] ?? null), usr(b), ts, ts),
     ...lineStatements(db, { col: 'uid', val: uid }, lines, items),
@@ -138,9 +167,10 @@ guias.post('/', async c => {
 guias.put('/:id', async c => {
   const db = c.env.DB, b = await body(c), id = intParam(c)
   const cur = await getGuia(db, id, b.rev, 'BORRADOR')
-  const { g, lines, items } = await readDraft(db, b)
+  const { g, lines, items, pre } = await readDraft(db, b)
   await runBatch(db, [
     guardGuia(db, cur),
+    ...pre,
     db.prepare(`UPDATE guias SET ${GUIA_FIELDS.map(f => `${f} = ?`).join(', ')}, usuario = COALESCE(?, usuario), rev = rev + 1, updated_at = ? WHERE id = ?`)
       .bind(...GUIA_FIELDS.map(f => g[f] ?? null), usr(b), nowIso(), id),
     db.prepare('DELETE FROM guia_lines WHERE guia_id = ?').bind(id),

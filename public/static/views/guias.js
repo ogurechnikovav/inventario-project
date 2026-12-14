@@ -51,10 +51,13 @@ function editor(saved, init) {
   let lineas = init.lineas.map(l => ({ ...l }))
   let origen = g.origen
   const P = lugares()
+  const MANUAL = '__manual__' // last option of the destination list: type a place that is not in the catalogue yet
   const inp = (k, attrs = {}) => h('input', { value: g[k], ...attrs })
   const F = {
     origen: field(t('f.origen') + ' *', sel(P, g.origen, {}, '—')),
-    destino: field(t('f.destino') + ' *', sel(P, g.destino, {}, '—')),
+    destino: field(t('f.destino') + ' *', sel([...P, [MANUAL, t('g.dest.manual')]], g.destino, {}, '—')),
+    destino_nuevo: field(t('f.destino_nuevo') + ' *', h('input', { maxlength: 80 })),
+    destino_clase: field(t('f.destino_clase') + ' *', sel([['POZO', t('clase.POZO')], ['BASE', t('clase.BASE')]], 'POZO')),
     estado_destino: field(t('f.estado_destino'), h('select')),
     motivo: field(t('g.motivo') + ' *', inp('motivo', { maxlength: 120, list: 'motivos' })),
     fecha_emision: field(t('f.fecha_emision') + ' *', inp('fecha_emision', { type: 'date' })),
@@ -70,15 +73,37 @@ function editor(saved, init) {
     observaciones: field(t('f.observaciones'), h('textarea', { maxlength: 1000 }, g.observaciones), 'wide'),
   }
 
+  const manual = () => F.destino.ctl.value === MANUAL
+  const typed = () => R.cleanText(F.destino_nuevo.ctl.value)
+  // a typed name that is already in the catalogue (whatever the case or spacing) is that place, not a new one
+  const knownPlace = v => { const k = R.piezaKey(v); return k ? S.catalogo.ubicacion.find(u => R.piezaKey(u.valor) === k) : null }
+  function destClase() {
+    if (!manual()) return F.destino.ctl.value ? claseDe(F.destino.ctl.value) : null
+    if (!typed()) return null
+    const k = knownPlace(typed())
+    return k ? k.clase : F.destino_clase.ctl.value
+  }
   function fillEstado() {
-    const d = F.destino.ctl.value
-    const opts = d ? R.estadosDestino(claseDe(d)) : []
+    const opts = R.estadosDestino(destClase())
     const cur = F.estado_destino.ctl.value || g.estado_destino
     fill(F.estado_destino.ctl, h('option', { value: '' }, t('g.estado.later')), opts.map(o => h('option', { value: o }, o)))
     F.estado_destino.ctl.value = opts.includes(cur) ? cur : ''
   }
-  F.destino.ctl.addEventListener('change', fillEstado)
-  fillEstado()
+  const hint = h('span')
+  F.destino_nuevo.append(hint)
+  let claseTouched = false // once the user picked the class, typing no longer changes it
+  function syncDest() {
+    const m = manual(), v = typed(), k = m && v ? knownPlace(v) : null
+    F.destino_nuevo.style.display = m ? '' : 'none'
+    F.destino_clase.style.display = m && !k ? '' : 'none'
+    if (m && v && !k && !claseTouched) F.destino_clase.ctl.value = R.guessClase(v) === 'BASE' ? 'BASE' : 'POZO'
+    hint.textContent = !m || !v ? '' : k ? t('g.dest.exists', { p: k.valor }) : t('g.dest.new')
+    fillEstado()
+  }
+  F.destino.ctl.addEventListener('change', () => { syncDest(); if (manual()) F.destino_nuevo.ctl.focus() })
+  F.destino_nuevo.ctl.addEventListener('input', syncDest)
+  F.destino_clase.ctl.addEventListener('change', () => { claseTouched = true; fillEstado() })
+  syncDest()
 
   F.origen.ctl.addEventListener('change', async e => {
     const nv = e.target.value
@@ -150,11 +175,16 @@ function editor(saved, init) {
       : h('div', { class: 'small mut' }, t('g.add.none', { p: origen })))
   }
 
-  const collect = () => ({
-    guia: Object.fromEntries(HEAD.map(k => [k, F[k].ctl.value])),
-    lineas: lineas.map(l => ({ item_id: l.item_id, cantidad: R.parseNum(l.cantidad) })),
-    usuario: S.user,
-  })
+  const collect = () => {
+    const guia = Object.fromEntries(HEAD.map(k => [k, F[k].ctl.value]))
+    if (manual()) { guia.destino = F.destino_nuevo.ctl.value; guia.destino_clase = F.destino_clase.ctl.value }
+    return { guia, lineas: lineas.map(l => ({ item_id: l.item_id, cantidad: R.parseNum(l.cantidad) })), usuario: S.user }
+  }
+  // in manual mode an error about the destination belongs to the typed name, not to the list
+  const fail = e => {
+    if (manual() && e.code === 'validacion' && Array.isArray(e.detail)) e = { code: e.code, detail: e.detail.map(x => (x.field === 'destino' ? { ...x, field: 'destino_nuevo' } : x)) }
+    formError(e, F, box)
+  }
   // Once a save went through, this editor is stale (the page is re-opened from the server copy):
   // ignore further clicks so a quick second click cannot create a second draft.
   let gone = false
@@ -166,11 +196,11 @@ function editor(saved, init) {
   }
   const onSave = once(async () => {
     if (gone) return
-    try { const r = await save(); toast(t('g.saved'), 'ok'); go(`#/guias/${r.guia.id}`) } catch (e) { formError(e, F, box) }
+    try { const r = await save(); toast(t('g.saved'), 'ok'); go(`#/guias/${r.guia.id}`) } catch (e) { fail(e) }
   })
   const onIssue = once(async () => {
     if (gone) return
-    try { const r = await save(); openIssue(r, () => go(`#/guias/${r.guia.id}`)) } catch (e) { formError(e, F, box) }
+    try { const r = await save(); openIssue(r, () => go(`#/guias/${r.guia.id}`)) } catch (e) { fail(e) }
   })
   const onDelete = once(async () => {
     if (gone) return
