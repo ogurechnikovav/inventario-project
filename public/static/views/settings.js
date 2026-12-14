@@ -65,7 +65,7 @@ function loadXlsx() {
   if (window.XLSX) return Promise.resolve(window.XLSX)
   xlsxLoading ||= new Promise((res, rej) => {
     const s = document.createElement('script')
-    s.src = '/static/vendor/xlsx.full.min.js'
+    s.src = new URL('../vendor/xlsx.full.min.js', import.meta.url).href // next to the interface files, same versioned address
     s.onload = () => res(window.XLSX)
     s.onerror = () => { xlsxLoading = null; rej(new ApiErr(0, 'red')) }
     document.head.append(s)

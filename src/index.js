@@ -17,7 +17,19 @@ app.notFound(c => c.json({ error: 'no_encontrado' }, 404))
 const ITEM_SELECT = `SELECT ${ITEM_COLS.split(', ').map(c => 'i.' + c).join(', ')}, g.numero AS guia_abierta_num, g.destino AS guia_abierta_dest
   FROM items i LEFT JOIN guias g ON g.id = i.guia_abierta_id`
 
-app.get('/', c => c.html(PAGE))
+app.get('/', c => { c.header('Cache-Control', 'no-cache'); return c.html(PAGE) })
+
+// Interface files under a versioned address (see page.js). The version only makes the address unique;
+// the files always come from /static of the current build.
+app.get('/v/:ver/*', c => {
+  const rest = c.req.path.split('/').slice(3).join('/')
+  let plain
+  try { plain = decodeURIComponent(rest) } catch { return c.notFound() }
+  if (!c.env.ASSETS || !rest || plain.split(/[\\/]/).includes('..')) return c.notFound()
+  const url = new URL('/static/' + rest, c.req.url)
+  if (!url.pathname.startsWith('/static/')) return c.notFound()
+  return c.env.ASSETS.fetch(new Request(url, { headers: c.req.raw.headers }))
+})
 
 app.get('/api/meta', async c => {
   const db = c.env.DB
