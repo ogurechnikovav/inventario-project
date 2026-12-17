@@ -138,25 +138,37 @@ function moveTab(rows, draw) {
   const base = { n: B.length, label: axis, hint: t('an.ch.hint') }
   const money = { ...base, fmtAxis: fmtCompact }
   const adj = b => [Math.max(0, b.ajustes), Math.min(0, b.ajustes)]
+  // The opening balance is one huge load on one day: on the bar charts it would hide everything else, so they leave it out.
+  const OPS = A.TIPOS_LOG.filter(k => k !== 'IMPORT')
+  const nOps = b => b.registros - (b.ops.IMPORT || 0)
+  const nIni = B.reduce((n, b) => n + (b.ops.IMPORT || 0), 0)
+  const hayFlujo = B.some(b => b.altas || b.bajas || b.ajustes)
+  const noChart = (title, text) => h('div', { class: 'card chartbox' }, h('h3', null, title), h('div', { class: 'empty' }, text))
   const charts = h('div', null, h('h2', null, t('an.ch.title')),
     ST.paso && sr.paso !== ST.paso ? h('div', { class: 'msg info' }, t('an.ch.coarse', { p: t('an.paso.' + sr.paso) })) : null,
     sr.recortado ? h('div', { class: 'msg info' }, t('an.ch.cut')) : null,
+    nIni ? hint(t('an.ch.sinini', { n: fmtNum(nIni), v: fmtMoney(f.inicial) })) : null,
     timeChart({ ...money, title: t('an.ch.valor'), lo: 0, hi: Math.max(sr.inicio, ...B.map(b => b.fin)),
       read: i => t('an.ch.valor.read', { p: per(B[i]), v: fmtMoney(B[i].fin), d: fmtSigned(B[i].delta) }),
       draw: c => linePath(c, sr.inicio, B.map(b => b.fin), B.length <= 62) }),
-    timeChart({ ...money, title: t('an.ch.flujo'), legend: [['c-in', t('an.lg.entra')], ['c-out', t('an.lg.sale')], ['c-adj', t('an.lg.ajuste')]],
-      lo: Math.min(...B.map(b => adj(b)[1] - b.bajas)), hi: Math.max(...B.map(b => b.inicial + b.altas + adj(b)[0])),
-      read: i => t('an.ch.flujo.read', { p: per(B[i]), a: fmtMoney(B[i].inicial + B[i].altas), b: fmtMoney(B[i].bajas), c: fmtSigned(B[i].ajustes) }),
-      draw: c => B.map((b, i) => { const en = b.inicial + b.altas, [up, dn] = adj(b); return [c.rect(i, 0, en, 'c-in'), c.rect(i, en, en + up, 'c-adj'), c.rect(i, 0, -b.bajas, 'c-out'), c.rect(i, -b.bajas, -b.bajas + dn, 'c-adj')] }) }),
+    hayFlujo
+      ? timeChart({ ...money, title: t('an.ch.flujo'), legend: [['c-in', t('an.col.altas')], ['c-out', t('an.col.bajas')], ['c-adj', t('an.col.ajustes')]],
+        lo: Math.min(...B.map(b => adj(b)[1] - b.bajas)), hi: Math.max(...B.map(b => b.altas + adj(b)[0])),
+        read: i => t('an.ch.flujo.read', { p: per(B[i]), a: fmtMoney(B[i].altas), b: fmtMoney(B[i].bajas), c: fmtSigned(B[i].ajustes) }),
+        draw: c => B.map((b, i) => { const [up, dn] = adj(b); return [c.rect(i, 0, b.altas, 'c-in'), c.rect(i, b.altas, b.altas + up, 'c-adj'), c.rect(i, 0, -b.bajas, 'c-out'), c.rect(i, -b.bajas, -b.bajas + dn, 'c-adj')] }) })
+      : noChart(t('an.ch.flujo'), t('an.ch.flujo.none')),
     tr.registros
       ? timeChart({ ...money, title: t('an.ch.tras'), lo: 0, hi: Math.max(...B.map(b => b.traslado)),
         read: i => t('an.ch.tras.read', { p: per(B[i]), v: fmtMoney(B[i].traslado), n: fmtNum(B[i].traslado_n) }),
         draw: c => B.map((b, i) => (b.traslado_n ? c.rect(i, 0, b.traslado, 'c-mov') ?? c.s('rect', { class: 'c-mov', x: c.x(i) + c.bw * 0.14, y: c.y(0) - 1, width: Math.max(1, c.bw * 0.72), height: 1 }) : null)) })
-      : h('div', { class: 'card chartbox' }, h('h3', null, t('an.ch.tras')), h('div', { class: 'empty' }, t('an.ruta.none'))),
-    timeChart({ ...base, title: t('an.ch.ops'), entero: true, fmtAxis: v => fmtNum(v), legend: r.porTipo.map(x => ['op-' + x.tipo, t('mt.' + x.tipo)]),
-      lo: 0, hi: Math.max(...B.map(b => b.registros)),
-      read: i => (B[i].registros ? `${t('an.ch.ops.read', { p: per(B[i]), n: fmtNum(B[i].registros) })} — ${A.TIPOS_LOG.filter(k => B[i].ops[k]).map(k => `${t('mt.' + k)}: ${fmtNum(B[i].ops[k])}`).join(', ')}` : t('an.ch.ops.none', { p: per(B[i]) })),
-      draw: c => B.map((b, i) => { let at = 0; return A.TIPOS_LOG.filter(k => b.ops[k]).map(k => c.rect(i, at, at += b.ops[k], 'op-' + k)) }) }),
+      : noChart(t('an.ch.tras'), t('an.ruta.none')),
+    B.some(b => nOps(b))
+      ? timeChart({ ...base, title: t('an.ch.ops'), entero: true, fmtAxis: v => fmtNum(v), legend: r.porTipo.filter(x => x.tipo !== 'IMPORT').map(x => ['op-' + x.tipo, t('mt.' + x.tipo)]),
+        lo: 0, hi: Math.max(...B.map(nOps)),
+        read: i => (nOps(B[i]) ? `${t('an.ch.ops.read', { p: per(B[i]), n: fmtNum(nOps(B[i])) })} — ${OPS.filter(k => B[i].ops[k]).map(k => `${t('mt.' + k)}: ${fmtNum(B[i].ops[k])}`).join(', ')}` : t('an.ch.ops.none', { p: per(B[i]) }))
+          + (B[i].ops.IMPORT ? ` · ${t('mt.IMPORT')}: ${fmtNum(B[i].ops.IMPORT)}` : ''),
+        draw: c => B.map((b, i) => { let at = 0; return OPS.filter(k => b.ops[k]).map(k => c.rect(i, at, at += b.ops[k], 'op-' + k)) }) })
+      : noChart(t('an.ch.ops'), t('an.ch.ops.vacio')),
     r.rutas.length ? hbars(t('an.ch.rutas'), r.rutas.slice(0, TOP_RUTAS).map(x => ({ label: `${x.origen} → ${x.destino}`,
       parts: [{ cls: 'c-mov', value: x.valor, text: t('an.ch.n', { v: fmtMoney(x.valor), n: fmtNum(x.registros) }) }] }))) : null,
     r.porLugar.length ? hbars(t('an.ch.lugares'), r.porLugar.slice(0, TOP_LUGARES).map(x => ({ label: x.lugar, parts: [
