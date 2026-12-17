@@ -93,6 +93,12 @@ const loc = () => (lang() === 'ru' ? 'ru-RU' : 'es-EC')
 export const fmtNum = (n, d = 0) => (typeof n === 'number' ? n.toLocaleString(loc(), { minimumFractionDigits: d, maximumFractionDigits: d }) : '—')
 export const fmtMoney = n => (typeof n === 'number' ? n.toLocaleString(loc(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—')
 export const fmtQty = n => (typeof n === 'number' ? n.toLocaleString(loc(), { maximumFractionDigits: 4 }) : '—')
+/** Short form for chart axes: 5 472 904 -> 5,5 млн */
+export const fmtCompact = n => (typeof n === 'number' ? n.toLocaleString(loc(), { notation: 'compact', maximumFractionDigits: 1 }) : '—')
+/** 0.1234 -> 12,3 % */
+export const fmtPct = n => (typeof n === 'number' ? (n * 100).toLocaleString(loc(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %' : '—')
+/** Money with an explicit plus for a gain; an amount that rounds to zero has no sign. */
+export const fmtSigned = n => (typeof n === 'number' ? (n >= 0.005 ? '+' : '') + fmtMoney(Math.abs(n) < 0.005 ? 0 : n) : '—')
 export function fmtDate(iso) {
   if (!iso) return '—'
   const [y, m, d] = iso.slice(0, 10).split('-')

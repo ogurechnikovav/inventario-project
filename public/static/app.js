@@ -6,12 +6,13 @@ import { inventory } from './views/inventory.js'
 import { movements } from './views/movements.js'
 import { guiasList, guiaNew, guiaView } from './views/guias.js'
 import { settings } from './views/settings.js'
+import { analytics } from './views/analytics.js'
 
 const ROUTES = [
   [/^#\/$/, dashboard], [/^#\/inventario$/, inventory], [/^#\/movimientos$/, movements], [/^#\/guias$/, guiasList],
-  [/^#\/guias\/nueva$/, guiaNew], [/^#\/guias\/(\d+)$/, guiaView], [/^#\/ajustes$/, settings],
+  [/^#\/guias\/nueva$/, guiaNew], [/^#\/guias\/(\d+)$/, guiaView], [/^#\/analitica$/, analytics], [/^#\/ajustes$/, settings],
 ]
-const NAV = [['#/', 'nav.resumen'], ['#/inventario', 'nav.inventario'], ['#/guias', 'nav.guias'], ['#/movimientos', 'nav.movimientos'], ['#/ajustes', 'nav.ajustes']]
+const NAV = [['#/', 'nav.resumen'], ['#/inventario', 'nav.inventario'], ['#/guias', 'nav.guias'], ['#/movimientos', 'nav.movimientos'], ['#/analitica', 'nav.analitica'], ['#/ajustes', 'nav.ajustes']]
 
 function top(hash) {
   const on = p => (p === '#/' ? hash === '#/' : hash === p || hash.startsWith(p + '/'))

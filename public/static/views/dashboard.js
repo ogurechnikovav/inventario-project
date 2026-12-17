@@ -3,7 +3,7 @@ import { t } from '../i18n.js'
 import { h, fmtNum, fmtMoney, fmtQty } from '../ui.js'
 import * as R from '../shared/rules.js'
 
-function toInv(f) {
+export function toInv(f) {
   S.inv = { ...S.inv, q: '', estado: '', ubicacion: '', categoria: '', tipo: '', flag: '', page: 0, ...f }
   go('#/inventario')
 }

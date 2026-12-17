@@ -31,7 +31,11 @@ export function chunk(arr, n) {
   return out
 }
 
-const MOV_FIELDS = ['ts', 'fecha', 'pieza_id', 'componente', 'tipo', 'estado_ant', 'estado_nuevo', 'ubic_ant', 'ubic_nueva', 'cant_ant', 'cant_nueva', 'unidad', 'guia_numero', 'usuario', 'nota']
+const MOV_FIELDS = ['ts', 'fecha', 'pieza_id', 'componente', 'tipo', 'estado_ant', 'estado_nuevo', 'ubic_ant', 'ubic_nueva', 'cant_ant', 'cant_nueva', 'unidad', 'guia_numero', 'usuario', 'nota',
+  'costo_unitario', 'categoria', 'tipo_pieza']
+
+/** What the log remembers about the piece itself (as it is after the operation): the analytics value movements with it. */
+export const movSnap = it => ({ costo_unitario: it.costo_unitario ?? null, categoria: it.categoria ?? null, tipo_pieza: it.tipo ?? null })
 
 /** Log rows. A row carries either item_id or pieza_key (for pieces created earlier in the same batch). */
 export function movStatements(db, rows) {

@@ -158,8 +158,8 @@ async function exportXlsx() {
     return [i.serial, i.pieza_id, i.componente, i.posicion_sello, i.estado, i.ubicacion, i.categoria, i.tipo, i.unidad, i.cantidad, i.costo_unitario, b, i.valor_registrado,
       b !== null && typeof i.valor_registrado === 'number' ? b - i.valor_registrado : null, excelDate(i.fecha_ult_mov), i.guia_ult, i.observaciones, i.fila_original, ...extras.map(k => (parsed[n] || {})[k] ?? null)]
   })]
-  const mov = [['ID', 'REGISTRADO', 'FECHA', 'TIPO', 'ID PIEZA', 'COMPONENTE', 'ESTADO ANTERIOR', 'ESTADO NUEVO', 'UBICACIÓN ANTERIOR', 'UBICACIÓN NUEVA', 'CANTIDAD ANTERIOR', 'CANTIDAD NUEVA', 'UNIDAD', 'GUÍA', 'USUARIO', 'NOTA'],
-    ...d.movements.map(m => [m.id, m.ts, excelDate(m.fecha), m.tipo, m.pieza_id, m.componente, m.estado_ant, m.estado_nuevo, m.ubic_ant, m.ubic_nueva, m.cant_ant, m.cant_nueva, m.unidad, m.guia_numero, m.usuario, m.nota])]
+  const mov = [['ID', 'REGISTRADO', 'FECHA', 'TIPO', 'ID PIEZA', 'COMPONENTE', 'ESTADO ANTERIOR', 'ESTADO NUEVO', 'UBICACIÓN ANTERIOR', 'UBICACIÓN NUEVA', 'CANTIDAD ANTERIOR', 'CANTIDAD NUEVA', 'UNIDAD', 'GUÍA', 'USUARIO', 'NOTA', 'COSTO UNITARIO USD', 'CATEGORÍA', 'TIPO'],
+    ...d.movements.map(m => [m.id, m.ts, excelDate(m.fecha), m.tipo, m.pieza_id, m.componente, m.estado_ant, m.estado_nuevo, m.ubic_ant, m.ubic_nueva, m.cant_ant, m.cant_nueva, m.unidad, m.guia_numero, m.usuario, m.nota, m.costo_unitario, m.categoria, m.tipo_pieza])]
   const gs = [['Nº', 'ESTADO', 'FECHA EMISIÓN', 'ORIGEN', 'DESTINO', 'MOTIVO', 'TRANSPORTISTA', 'PLACA', 'DESTINATARIO', 'FECHA RECEPCIÓN', 'ESTADO EN DESTINO', 'NOTA RECEPCIÓN', 'MOTIVO ANULACIÓN', 'USUARIO', 'OBSERVACIONES'],
     ...d.guias.map(g => [g.numero, g.status, excelDate(g.fecha_emision), g.origen, g.destino, g.motivo, g.transp_nombre, g.transp_placa, g.dest_nombre, excelDate(g.fecha_recepcion), g.estado_destino, g.nota_recepcion, g.motivo_anulacion, g.usuario, g.observaciones])]
   const num = new Map(d.guias.map(g => [g.id, g.numero || `(borrador ${g.id})`]))
@@ -167,7 +167,7 @@ async function exportXlsx() {
   const wb = XLSX.utils.book_new()
   const sheet = (name, aoa, widths) => { const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = widths.map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, name) }
   sheet('INVENTARIO FINAL', inv, [16, 18, 50, 8, 16, 18, 20, 24, 8, 10, 12, 14, 14, 12, 12, 18, 40, 8])
-  sheet('MOVIMIENTOS', mov, [7, 22, 11, 16, 18, 40, 16, 16, 16, 16, 10, 10, 8, 18, 14, 50])
+  sheet('MOVIMIENTOS', mov, [7, 22, 11, 16, 18, 40, 16, 16, 16, 16, 10, 10, 8, 18, 14, 50, 12, 20, 24])
   sheet('GUIAS', gs, [18, 11, 12, 16, 16, 24, 24, 12, 24, 12, 18, 30, 30, 14, 40])
   sheet('GUIAS DETALLE', det, [18, 8, 18, 16, 50, 8, 10])
   XLSX.writeFile(wb, `Inventario_${todayLocal()}.xlsx`)

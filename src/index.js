@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import * as R from '../public/static/shared/rules.js'
-import { ApiError, nowIso, guard, runBatch, chunk, movStatements, loadCatalogo, claseMap, loadSettings, ITEM_COLS, itemsByIds } from './db.js'
+import { ApiError, nowIso, guard, runBatch, chunk, movStatements, movSnap, loadCatalogo, claseMap, loadSettings, ITEM_COLS, itemsByIds } from './db.js'
 import { body, usr, intParam, checkFecha, guardItems } from './http.js'
 import { guias } from './guias.js'
 import { PAGE } from './page.js'
@@ -74,7 +74,7 @@ app.post('/api/items', async c => {
   await runBatch(db, [
     ...insertItemsStatements(db, [{ ...v, fila_original: null, extra: null }], ts),
     ...movStatements(db, [{ pieza_key: v.pieza_key, ts, fecha: v.fecha_ult_mov, pieza_id: v.pieza_id, componente: v.componente, tipo: 'ALTA',
-      estado_nuevo: v.estado, ubic_nueva: v.ubicacion, cant_nueva: v.cantidad, unidad: v.unidad, guia_numero: v.guia_ult, usuario: usr(b), nota: R.cleanText(b.nota).slice(0, 500) || null }]),
+      estado_nuevo: v.estado, ubic_nueva: v.ubicacion, cant_nueva: v.cantidad, unidad: v.unidad, guia_numero: v.guia_ult, usuario: usr(b), nota: R.cleanText(b.nota).slice(0, 500) || null, ...movSnap(v) }]),
   ])
   return c.json({ item: await db.prepare(`${ITEM_SELECT} WHERE i.pieza_key = ?`).bind(v.pieza_key).first() }, 201)
 })
@@ -106,7 +106,7 @@ app.put('/api/items/:id', async c => {
       .bind(...changed.map(f => v[f] ?? null), ...(changed.includes('pieza_id') ? [v.pieza_key] : []), ts, id),
     ...movStatements(db, [{ item_id: id, ts, fecha: ts.slice(0, 10), pieza_id: v.pieza_id, componente: v.componente, tipo: 'EDICION',
       estado_ant: cur.estado, estado_nuevo: cur.estado, ubic_ant: cur.ubicacion, ubic_nueva: cur.ubicacion,
-      cant_ant: cur.cantidad, cant_nueva: v.cantidad, unidad: v.unidad, usuario: usr(b), nota: ((motivo ? motivo + ' | ' : '') + nota).slice(0, 1000) }]),
+      cant_ant: cur.cantidad, cant_nueva: v.cantidad, unidad: v.unidad, usuario: usr(b), nota: ((motivo ? motivo + ' | ' : '') + nota).slice(0, 1000), ...movSnap(v) }]),
   ])
   return c.json({ item: await db.prepare(`${ITEM_SELECT} WHERE i.id = ?`).bind(id).first() })
 })
@@ -126,7 +126,7 @@ app.delete('/api/items/:id', async c => {
     guard(db, `EXISTS (SELECT 1 FROM items WHERE id = ? AND rev = ? AND guia_abierta_id IS NULL) AND NOT ${enBorrador}`, id, cur.rev, id),
     db.prepare('DELETE FROM items WHERE id = ?').bind(id),
     ...movStatements(db, [{ item_id: id, ts, fecha: ts.slice(0, 10), pieza_id: cur.pieza_id, componente: cur.componente, tipo: 'BAJA',
-      estado_ant: cur.estado, ubic_ant: cur.ubicacion, cant_ant: cur.cantidad, unidad: cur.unidad, usuario: usr(b), nota: motivo }]),
+      estado_ant: cur.estado, ubic_ant: cur.ubicacion, cant_ant: cur.cantidad, unidad: cur.unidad, usuario: usr(b), nota: motivo, ...movSnap(cur) }]),
   ])
   return c.json({ ok: true })
 })
@@ -172,7 +172,7 @@ app.post('/api/items/move', async c => {
     changes.push({ id: it.id, rev: it.rev, estado: ne, ubicacion: nu })
     logs.push({ item_id: it.id, ts, fecha: b.fecha, pieza_id: it.pieza_id, componente: it.componente, tipo: 'MOVIMIENTO',
       estado_ant: it.estado, estado_nuevo: ne, ubic_ant: it.ubicacion, ubic_nueva: nu, cant_ant: it.cantidad, cant_nueva: it.cantidad,
-      unidad: it.unidad, guia_numero: guiaRef, usuario: usr(b), nota })
+      unidad: it.unidad, guia_numero: guiaRef, usuario: usr(b), nota, ...movSnap(it) })
   }
   if (problems.length) throw new ApiError(422, 'piezas_con_problemas', problems)
   if (!changes.length) throw new ApiError(400, 'sin_cambios')
@@ -207,6 +207,13 @@ app.get('/api/movements', async c => {
     db.prepare(`SELECT COUNT(*) n FROM movements ${w}`).bind(...binds).first(),
   ])
   return c.json({ rows: rows.results, total: total.n })
+})
+
+// ---- the whole log in compact form: the analytics page computes turnover from it (public/static/shared/analytics.js)
+const LOG_COLS = 'id, fecha, item_id, pieza_id, componente, tipo, estado_ant, estado_nuevo, ubic_ant, ubic_nueva, cant_ant, cant_nueva, unidad, guia_numero, costo_unitario, categoria, tipo_pieza'
+app.get('/api/analytics/movements', async c => {
+  const { results } = await c.env.DB.prepare(`SELECT ${LOG_COLS} FROM movements ORDER BY id`).all()
+  return c.json({ rows: results })
 })
 
 // ---- lists
@@ -321,7 +328,7 @@ app.post('/api/import', async c => {
   if (nuevos.length) {
     stmts.push(...insertItemsStatements(db, nuevos, ts))
     stmts.push(...movStatements(db, nuevos.map(v => ({ pieza_key: v.pieza_key, ts, fecha: v.fecha_ult_mov || hoy, pieza_id: v.pieza_id, componente: v.componente, tipo: 'IMPORT',
-      estado_nuevo: v.estado, ubic_nueva: v.ubicacion, cant_nueva: v.cantidad, unidad: v.unidad, guia_numero: v.guia_ult, usuario: usr(b), nota: archivo ? `Saldo inicial: ${archivo}` : 'Saldo inicial' }))))
+      estado_nuevo: v.estado, ubic_nueva: v.ubicacion, cant_nueva: v.cantidad, unidad: v.unidad, guia_numero: v.guia_ult, usuario: usr(b), nota: archivo ? `Saldo inicial: ${archivo}` : 'Saldo inicial', ...movSnap(v) }))))
   }
   await runBatch(db, stmts)
   return c.json({ insertadas: nuevos.length, omitidas })

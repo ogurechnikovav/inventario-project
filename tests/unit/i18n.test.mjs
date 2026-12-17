@@ -8,7 +8,7 @@ import { DICT, t, setLang } from '../../public/static/i18n.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const read = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8')
-const client = ['api.js', 'app.js', 'state.js', 'ui.js', ...fs.readdirSync(path.join(root, 'public/static/views')).map(f => 'views/' + f)].map(f => read('public/static', f)).join('\n')
+const client = ['api.js', 'app.js', 'state.js', 'ui.js', 'charts.js', ...fs.readdirSync(path.join(root, 'public/static/views')).map(f => 'views/' + f)].map(f => read('public/static', f)).join('\n')
 const server = ['index.js', 'guias.js', 'db.js', 'http.js'].map(f => read('src', f)).join('\n') + read('public/static/shared/rules.js')
 const all = (src, re) => [...new Set([...src.matchAll(re)].map(m => m[1]))]
 
@@ -46,6 +46,7 @@ test('dynamic key families are complete', () => {
   const need = {
     'mt.': all(server, /tipo: '([A-Z_]+)'/g), 'gs.': ['BORRADOR', 'EMITIDA', 'RECIBIDA', 'ANULADA'], 'clase.': ['BASE', 'POZO', 'PENDIENTE'],
     'flag.': all(client, /f\.push\('([a-z_]+)'\)/g), 'col.': ['registros', 'unidades', 'ft', 'bruto', 'registrado', 'sin_costo', 'total'],
+    'an.paso.': ['auto', 'dia', 'semana', 'mes'],
   }
   assert.equal(need['mt.'].length, 9); assert.equal(need['flag.'].length, 6)
   for (const [pre, list] of Object.entries(need)) assert.deepEqual(list.filter(k => !((pre + k) in DICT.ru)), [], pre)

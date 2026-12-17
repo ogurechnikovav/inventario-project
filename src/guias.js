@@ -1,7 +1,7 @@
 // Transport documents (guias de remision): BORRADOR -> EMITIDA (pieces in transit) -> RECIBIDA, or ANULADA.
 import { Hono } from 'hono'
 import * as R from '../public/static/shared/rules.js'
-import { ApiError, nowIso, guard, runBatch, chunk, movStatements, loadCatalogo, claseMap, loadSettings, itemsByIds } from './db.js'
+import { ApiError, nowIso, guard, runBatch, chunk, movStatements, movSnap, loadCatalogo, claseMap, loadSettings, itemsByIds } from './db.js'
 import { body, usr, intParam, checkFecha, guardItems } from './http.js'
 
 export const guias = new Hono()
@@ -227,7 +227,7 @@ guias.post('/:id/emitir', async c => {
   for (const l of lines) {
     const it = items.get(l.item_id)
     const log = { ts, fecha: g.fecha_emision, componente: it.componente, tipo: 'GUIA_EMITIDA', estado_ant: it.estado, estado_nuevo: R.ESTADO_TRANSITO,
-      ubic_ant: g.origen, ubic_nueva: g.origen, unidad: it.unidad, guia_numero: numero, usuario, nota: `${g.origen} → ${g.destino}` }
+      ubic_ant: g.origen, ubic_nueva: g.origen, unidad: it.unidad, guia_numero: numero, usuario, nota: `${g.origen} → ${g.destino}`, ...movSnap(it) }
     const snap = { id: l.id, estado_ant: it.estado, fecha_ant: it.fecha_ult_mov, guia_ant: it.guia_ult }
     if (l.cantidad === it.cantidad) {
       full.push(it.id)
@@ -246,7 +246,7 @@ guias.post('/:id/emitir', async c => {
       splitLines.push({ ...snap, key, parent: it.id, pieza_id: nuevoId, valor_reg_mov: mov })
       logs.push({ item_id: it.id, pieza_id: it.pieza_id, ts, fecha: g.fecha_emision, componente: it.componente, tipo: 'DIVISION', estado_ant: it.estado, estado_nuevo: it.estado,
         ubic_ant: it.ubicacion, ubic_nueva: it.ubicacion, cant_ant: it.cantidad, cant_nueva: resto, unidad: it.unidad, guia_numero: numero, usuario,
-        nota: `Se separan ${l.cantidad} ${it.unidad} como ${nuevoId}` })
+        nota: `Se separan ${l.cantidad} ${it.unidad} como ${nuevoId}`, ...movSnap(it) })
       logs.push({ ...log, pieza_key: key, pieza_id: nuevoId, cant_ant: null, cant_nueva: l.cantidad })
     }
   }
@@ -283,7 +283,7 @@ guias.post('/:id/emitir', async c => {
   return c.json(await loadGuia(db, id))
 })
 
-const TRAVEL_COLS = 'id, pieza_id, componente, estado, ubicacion, unidad, cantidad, valor_registrado, fecha_ult_mov, guia_ult, guia_abierta_id, rev'
+const TRAVEL_COLS = 'id, pieza_id, componente, estado, ubicacion, categoria, tipo, unidad, cantidad, costo_unitario, valor_registrado, fecha_ult_mov, guia_ult, guia_abierta_id, rev'
 async function travelling(db, g, lines) {
   const { results } = await db.prepare(`SELECT ${TRAVEL_COLS} FROM items WHERE guia_abierta_id = ?`).bind(g.id).all()
   const map = new Map(results.map(r => [r.id, r]))
@@ -311,7 +311,7 @@ guias.post('/:id/recibir', async c => {
   const logs = lines.map(l => {
     const t = trav.get(l.item_id)
     return { item_id: t.id, ts, fecha: b.fecha, pieza_id: t.pieza_id, componente: t.componente, tipo: 'GUIA_RECIBIDA', estado_ant: t.estado, estado_nuevo: estado,
-      ubic_ant: t.ubicacion, ubic_nueva: g.destino, cant_ant: t.cantidad, cant_nueva: t.cantidad, unidad: t.unidad, guia_numero: g.numero, usuario, nota }
+      ubic_ant: t.ubicacion, ubic_nueva: g.destino, cant_ant: t.cantidad, cant_nueva: t.cantidad, unidad: t.unidad, guia_numero: g.numero, usuario, nota, ...movSnap(t) }
   })
   await runBatch(db, [
     guardGuia(db, g),
@@ -338,7 +338,7 @@ guias.post('/:id/anular', async c => {
   for (const l of lines) {
     const t = trav.get(l.item_id)
     const p = l.parent_item_id ? parents.get(l.parent_item_id) : null
-    const base = { ts, fecha: hoy, componente: t.componente, tipo: 'GUIA_ANULADA', unidad: t.unidad, guia_numero: g.numero, usuario }
+    const base = { ts, fecha: hoy, componente: t.componente, tipo: 'GUIA_ANULADA', unidad: t.unidad, guia_numero: g.numero, usuario, ...movSnap(t) }
     // A split piece returns into the piece it was taken from only if that piece is still as we left it.
     if (p && !p.guia_abierta_id && p.ubicacion === g.origen && p.estado === l.estado_ant && p.unidad === t.unidad) {
       const intacta = p.guia_ult === g.numero
@@ -348,7 +348,7 @@ guias.post('/:id/anular', async c => {
       borrar.push(t.id)
       logs.push({ ...base, item_id: t.id, pieza_id: t.pieza_id, estado_ant: t.estado, ubic_ant: t.ubicacion, cant_ant: t.cantidad, cant_nueva: 0, nota: `Reintegrado a ${p.pieza_id}. ${motivo}` })
       logs.push({ ...base, item_id: p.id, pieza_id: p.pieza_id, estado_ant: p.estado, estado_nuevo: p.estado, ubic_ant: p.ubicacion, ubic_nueva: p.ubicacion,
-        cant_ant: p.cantidad, cant_nueva: R.roundQty(p.cantidad + t.cantidad), nota: `Reintegro de ${t.pieza_id}. ${motivo}` })
+        cant_ant: p.cantidad, cant_nueva: R.roundQty(p.cantidad + t.cantidad), nota: `Reintegro de ${t.pieza_id}. ${motivo}`, ...movSnap(p) })
     } else {
       restore.push({ id: t.id, estado: l.estado_ant, fecha_ult_mov: l.fecha_ant, guia_ult: l.guia_ant })
       logs.push({ ...base, item_id: t.id, pieza_id: t.pieza_id, estado_ant: t.estado, estado_nuevo: l.estado_ant, ubic_ant: t.ubicacion, ubic_nueva: t.ubicacion,
